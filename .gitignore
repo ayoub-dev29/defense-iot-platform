@@ -1,0 +1,18 @@
+# Fichiers Systèmes
+.DS_Store
+Thumbs.db
+
+# Kubernetes & Secrets
+*.kubeconfig
+config
+k3s.yaml
+.kube/
+*.crt
+*.key
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log
