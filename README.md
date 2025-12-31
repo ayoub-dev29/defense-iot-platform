@@ -1,6 +1,6 @@
 # 🛡️ Operation IRONCLAD: Defense-Grade IoT Platform
 
-> **Status:** ✅ Phase 1 Completed (Infrastructure Up)
+> **Status:** ✅ Phase 2 Completed (Hardware Validation)
 > **Operator:** Lead DevSecOps
 > **Tech Stack:** K3s, Raspberry Pi 5, STM32, FPGA, Cilium
 
@@ -73,125 +73,89 @@ mindmap
 
 ---
 
-## 🏗️ Deployment Log
+## ⚔️ Phase 2: Hardware-in-the-Loop Validation
 
-**Date:** 2025-12-31
-**Workflow:** Zero-Touch Provisioning & Cluster Bootstrap
+**Objective:** Verify that a Kubernetes Pod can securely access physical hardware (STM32) connected to a specific worker node.
 
-### 1. Provisioning Workflow
+### 1. Hardware Passthrough Mechanism
+We utilize **HostPath Volume Mounting** combined with **Node Affinity** to create a direct tunnel from the containerized environment to the physical USB interface.
+
+```mermaid
+graph LR
+    subgraph "Worker Node: secure-gateway"
+        direction TB
+        USB[<b>Physical USB</b><br/>ST-Link V2.1]
+        Kernel[<b>Linux Kernel</b><br/>/dev/ttyACM0]
+        
+        subgraph "K8s Pod: stm32-serial-check"
+            Container[<b>Container</b><br/>Python Environment]
+            Script[<b>Script</b><br/>pyserial scan]
+        end
+    end
+
+    USB <-->|Hardware Interrupt| Kernel
+    Kernel <-->|Volume Mount| Container
+    Container <-->|Read/Write| Script
+
+    %% Styling
+    style USB fill:#f96,stroke:#333,stroke-width:2px
+    style Script fill:#9cf,stroke:#333,stroke-width:2px
+```
+
+### 2. Validation Log
+**Date:** 2026-01-01
+**Test:** Serial Port Discovery via Container
+
+1.  **Node Labeling:**
+    `kubectl label nodes secure-gateway hardware=stm32`
+2.  **Pod Scheduling:**
+    The Pod was correctly scheduled on `secure-gateway` (Node Affinity match).
+3.  **Execution Result:**
+    ```bash
+    root@stm32-serial-check:/# python -m serial.tools.list_ports
+    /dev/ttyACM0 - ST-LINK/V2.1
+    ```
+    ✅ **SUCCESS:** The container successfully identified the physical microcontroller.
+
+---
+
+## 🏗️ Installation & Operations Log
+
+### 1. Deployment Workflow (Phase 1)
 
 ```mermaid
 sequenceDiagram
     participant Admin as Admin Laptop
-    participant SD as SD Cards
-    participant RPi as Raspberry Pis
-    participant Net as Network (Switch)
+    participant Master as Command Center
+    participant Worker as Secure Gateway
+    participant STM32 as STM32 Board
 
-    Note over Admin, SD: 1. OS Preparation (Headless)
-    Admin->>SD: Flash Raspberry Pi OS Lite (64-bit)
-    Admin->>SD: Config SSH + Hostname + User (ayoub)
-    Admin->>SD: Disable Wi-Fi (Air-Gap Prep)
+    Note over Admin, Master: Phase 1: Infrastructure
+    Admin->>Master: Bootstrap K3s Cluster
+    Master->>Worker: Join Cluster (Token Exchange)
+    Admin->>Master: Configure Remote Access (kubectl)
 
-    Note over RPi, Net: 2. Physical Deployment
-    SD->>RPi: Insert Cards
-    Admin->>RPi: Power ON
-    RPi->>Net: DHCP Request (First Boot)
-
-    Note over Admin, RPi: 3. Network Lockdown
-    Admin->>Net: Nmap Scan (Discovery)
-    Net-->>Admin: IPs identified (.24, .23, .22)
-    Admin->>RPi: SSH Key Cleansing (Security)
-    Admin->>RPi: Force Static IP (nmcli)
-    Admin->>RPi: Enable Cgroups (cmdline.txt)
-    RPi->>RPi: Reboot & Apply Config
-
-    Note over Admin, RPi: 4. Kubernetes Bootstrap
-    Admin->>RPi(Master): Install K3s (No Traefik)
-    RPi(Master)-->>Admin: Generate Node Token
-    Admin->>RPi(Workers): Join Cluster with Token
-    RPi(Workers)->>RPi(Master): TLS Handshake & Registration
+    Note over Admin, STM32: Phase 2: Hardware Link
+    Admin->>Worker: Apply Label (hardware=stm32)
+    Admin->>Master: Deploy Hardware-Aware Pod
+    Master->>Worker: Schedule Pod on Secure Gateway
+    Worker->>STM32: Mount /dev/ttyACM0
+    STM32-->>Admin: Serial Connection Established
 ```
 
-### 2. Installation Runbook (Commands Used)
-
-#### Phase A: Network & OS Hardening
-*Objective: Standardize all nodes before clustering.*
-
-**1. Enable Cgroups (Required for K3s on Debian Bookworm):**
-```bash
-sudo sed -i '$ s/$/ cgroup_enable=cpuset cgroup_enable=memory cgroup_memory=1/' /boot/firmware/cmdline.txt
-sudo reboot
-```
-
-**2. Static IP Locking (Example for Master):**
-```bash
-sudo nmcli con mod "Wired connection 1" ipv4.addresses 192.168.1.24/24 ipv4.gateway 192.168.1.1 ipv4.dns "1.1.1.1,8.8.8.8" ipv4.method manual
-sudo nmcli con up "Wired connection 1"
-```
-
-#### Phase B: Cluster Bootstrap
-*Objective: Deploy K3s Master and join workers.*
-
-**1. Master Node Initialization (`command-center`):**
-*Disabling default ingress to prepare for Cilium/Custom Ingress later.*
-```bash
-curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC='server --disable traefik --disable servicelb --write-kubeconfig-mode 644' sh -
-```
-
-**2. Worker Nodes Enlistment:**
-```bash
-# Token retrieval from Master
-sudo cat /var/lib/rancher/k3s/server/node-token
-
-# Join Command (Executed on compute-node and secure-gateway)
-curl -sfL https://get.k3s.io | K3S_URL=https://192.168.1.24:6443 K3S_TOKEN=<SECRET_TOKEN> sh -
-```
-
-#### Phase C: Role Assignment (Labeling)
-*Objective: Define strategic roles for hardware isolation.*
-
-```bash
-# Assigning Worker Roles
-kubectl label nodes compute-node node-role.kubernetes.io/worker=worker
-kubectl label nodes secure-gateway node-role.kubernetes.io/worker=worker
-
-# Tagging Hardware Capabilities
-kubectl label nodes secure-gateway hardware=stm32 zone=edge
-kubectl label nodes compute-node capability=high-cpu
-```
-
-### 3. Remote Ops Configuration (Admin Laptop)
-**Objective:** Establish a secure Command & Control (C2) link from the Admin Workstation (ThinkPad).
-
-Since the cluster uses an internal self-signed certificate, we must securely transfer credentials and configure the client to trust the private authority.
+### 2. Remote Ops Configuration (Admin Laptop)
+**Objective:** Establish a secure Command & Control (C2) link from the Admin Workstation.
 
 **1. Secure Credential Transfer:**
-We use SSH piping to transfer the binary keys without corruption (copy-pasting text often breaks formatting).
-
 ```bash
-# Create local config directory
-mkdir -p ~/.kube
-
-# 1. Download configuration atomically via SSH Pipe
+# Atomic config transfer via SSH Pipe
 ssh ayoub@192.168.1.24 "sudo cat /etc/rancher/k3s/k3s.yaml" > ~/.kube/config
-
-# 2. Re-target API Endpoint (Localhost -> Master LAN IP)
 sed -i 's/127.0.0.1/192.168.1.24/g' ~/.kube/config
 ```
 
-**2. TLS Trust Configuration (Private Lab Mode):**
-To manage the cluster without a public CA, we modify `~/.kube/config` to bypass strict TLS verification for the local IP.
-
-* **Action:** Remove `certificate-authority-data` and replace with `insecure-skip-tls-verify: true`.
-
-**Final `clusters` block structure:**
-```yaml
-clusters:
-- cluster:
-    insecure-skip-tls-verify: true
-    server: https://192.168.1.24:6443
-  name: default
-```
+**2. TLS Trust Configuration:**
+Modify `~/.kube/config` to bypass self-signed certificate errors in the private lab.
+* Action: Replace `certificate-authority-data` with `insecure-skip-tls-verify: true`.
 
 **3. Validation:**
 ```bash
